@@ -1,0 +1,63 @@
+
+#include <DFRobotDFPlayerMini.h>
+
+// ==========================================
+// MEDIBOX - DFPLAYER MINI
+// ==========================================
+
+#define DF_RX 16
+#define DF_TX 17
+
+HardwareSerial dfSerial(2);
+DFRobotDFPlayerMini player;
+
+bool audioReady = false;
+
+// ==========================================
+// DFPLAYER KURULUM
+// ==========================================
+
+void setupAudio() {
+
+  dfSerial.begin(
+    9600,
+    SERIAL_8N1,
+    DF_RX,
+    DF_TX
+  );
+
+  delay(500);
+
+  if (player.begin(dfSerial)) {
+
+    audioReady = true;
+
+    player.volume(22);
+
+    Serial.println("DFPlayer baglandi.");
+
+  } else {
+
+    audioReady = false;
+
+    Serial.println("DFPlayer bulunamadi!");
+  }
+}
+
+// ==========================================
+// SES CALMA
+// ==========================================
+
+void playAudio(int track) {
+
+  if (!audioReady) {
+
+    Serial.println("Ses sistemi hazir degil.");
+
+    return;
+  }
+
+  player.playMp3Folder(track);
+
+  Serial.println("Ses dosyasi caliniyor.");
+}
