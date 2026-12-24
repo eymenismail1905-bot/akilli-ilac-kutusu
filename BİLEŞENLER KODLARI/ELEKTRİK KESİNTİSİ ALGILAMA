@@ -1,0 +1,60 @@
+
+// ==========================================
+// MEDIBOX - POWER FAILURE DETECTION
+// ==========================================
+
+#define POWER_STATUS_PIN 27
+
+bool previousPowerState = true;
+
+void setupPowerMonitor() {
+
+  pinMode(POWER_STATUS_PIN, INPUT_PULLUP);
+
+  previousPowerState =
+    digitalRead(POWER_STATUS_PIN) == HIGH;
+
+  Serial.println("Power monitor hazir.");
+}
+
+void updatePowerMonitor() {
+
+  bool mainPowerAvailable =
+    digitalRead(POWER_STATUS_PIN) == HIGH;
+
+  if (mainPowerAvailable != previousPowerState) {
+
+    previousPowerState = mainPowerAvailable;
+
+    if (mainPowerAvailable) {
+
+      Serial.println(
+        "ANA ELEKTRIK GERI GELDI!"
+      );
+
+    } else {
+
+      Serial.println(
+        "ELEKTRIK KESINTISI ALGILANDI!"
+      );
+
+      Serial.println(
+        "YEDEK GUC SISTEMI DEVREDE."
+      );
+    }
+  }
+}
+
+void setup() {
+
+  Serial.begin(115200);
+
+  setupPowerMonitor();
+}
+
+void loop() {
+
+  updatePowerMonitor();
+
+  delay(50);
+}
