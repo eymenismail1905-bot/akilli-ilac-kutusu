@@ -1,0 +1,131 @@
+
+#include <ESP32Servo.h>
+
+// ==========================================
+// MEDIBOX - 360 DEGREE SERVO
+// ==========================================
+
+#define SERVO_PIN 18
+
+Servo medServo;
+
+// 360 derece sürekli dönüşlü servo ayarları
+const int SERVO_STOP = 1500;
+const int SERVO_FORWARD = 2000;
+const int SERVO_REVERSE = 1000;
+
+// Dönüş süresi
+const unsigned long SERVO_RUN_MS = 350;
+
+bool servoRunning = false;
+
+unsigned long servoStartTime = 0;
+
+// ==========================================
+// SERVO KURULUMU
+// ==========================================
+
+void setupServo() {
+
+  medServo.setPeriodHertz(50);
+
+  medServo.attach(
+    SERVO_PIN,
+    500,
+    2500
+  );
+
+  medServo.writeMicroseconds(SERVO_STOP);
+
+  Serial.println("Servo hazir.");
+}
+
+// ==========================================
+// SERVO HAREKETI
+// ==========================================
+
+void startServo(int direction) {
+
+  if (servoRunning) {
+
+    Serial.println("Servo zaten calisiyor.");
+
+    return;
+  }
+
+  int speed = direction == 1
+    ? SERVO_FORWARD
+    : SERVO_REVERSE;
+
+  medServo.writeMicroseconds(speed);
+
+  servoStartTime = millis();
+
+  servoRunning = true;
+
+  Serial.println("Servo hareket basladi.");
+}
+
+// ==========================================
+// SERVO DURDURMA
+// ==========================================
+
+void updateServo() {
+
+  if (!servoRunning) return;
+
+  if (
+    millis() - servoStartTime >=
+    SERVO_RUN_MS
+  ) {
+
+    medServo.writeMicroseconds(
+      SERVO_STOP
+    );
+
+    servoRunning = false;
+
+    Serial.println("Servo durduruldu.");
+  }
+}
+
+// ==========================================
+// SETUP
+// ==========================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  setupServo();
+
+  Serial.println("MEDIBOX SERVO TEST");
+  Serial.println("1 = Ileri");
+  Serial.println("2 = Geri");
+}
+
+// ==========================================
+// LOOP
+// ==========================================
+
+void loop() {
+
+  if (Serial.available()) {
+
+    char command = Serial.read();
+
+    if (command == '1') {
+
+      startServo(1);
+
+    }
+
+    else if (command == '2') {
+
+      startServo(-1);
+
+    }
+  }
+
+  updateServo();
+}
