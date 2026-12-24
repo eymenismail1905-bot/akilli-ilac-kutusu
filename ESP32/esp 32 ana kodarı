@@ -1,0 +1,771 @@
+
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <Wire.h>
+#include <RTClib.h>
+#include <ESP32Servo.h>
+#include <DFRobotDFPlayerMini.h>
+
+// ==========================================
+// MEDIBOX V1.0
+// ESP32 + SUPABASE + DS3231 + SERVO
+// IR SENSOR + DFPLAYER
+// ==========================================
+
+// WIFI
+const char* WIFI_SSID = "cartify";
+const char* WIFI_PASSWORD = "19051905";
+
+// SUPABASE
+const char* SUPABASE_URL =
+"https://hnuyxmpylllxsjklmbor.supabase.co";
+
+const char* SUPABASE_ANON_KEY =
+"BURAYA_SUPABASE_PUBLISHABLE_VEYA_ANON_KEY";
+
+// PINLER
+#define SERVO_PIN 18
+#define IR_PIN 4
+#define DF_RX 16
+#define DF_TX 17
+
+#define SDA_PIN 21
+#define SCL_PIN 22
+
+// SERVO AYARLARI
+// İlk yüklemede kapalı.
+// İlaçsız mekanik test ve kalibrasyon
+// tamamlanmadan true yapma.
+#define SERVO_TEST_ENABLED false
+
+const int SERVO_STOP = 1500;
+const int SERVO_FORWARD = 2000;
+const int SERVO_REVERSE = 1000;
+
+const unsigned long SERVO_RUN_MS = 350;
+
+// ZAMANLAMA
+const unsigned long WIFI_RETRY_MS = 10000;
+const unsigned long CLOUD_POLL_MS = 5000;
+const unsigned long STATUS_UPDATE_MS = 30000;
+const unsigned long SENSOR_DEBOUNCE_MS = 150;
+
+// NESNELER
+WiFiClientSecure secureClient;
+HTTPClient http;
+
+RTC_DS3231 rtc;
+Servo medServo;
+
+HardwareSerial dfSerial(2);
+DFRobotDFPlayerMini player;
+
+// DURUMLAR
+bool rtcReady = false;
+bool audioReady = false;
+bool scheduleLoaded = false;
+
+bool lastSensorState = false;
+
+int morningHour = 8;
+int morningMinute = 0;
+
+int eveningHour = 20;
+int eveningMinute = 0;
+
+String lastMorningDate = "";
+String lastEveningDate = "";
+
+unsigned long lastWiFiAttempt = 0;
+unsigned long lastCloudPoll = 0;
+unsigned long lastStatusUpdate = 0;
+unsigned long lastSensorChange = 0;
+
+bool servoRunning = false;
+unsigned long servoStartTime = 0;
+
+// ==========================================
+// YARDIMCI FONKSIYONLAR
+// ==========================================
+
+String isoTime() {
+  DateTime now = rtc.now();
+
+  char buffer[35];
+
+  snprintf(
+    buffer,
+    sizeof(buffer),
+    "%04d-%02d-%02dT%02d:%02d:%02d+03:00",
+    now.year(),
+    now.month(),
+    now.day(),
+    now.hour(),
+    now.minute(),
+    now.second()
+  );
+
+  return String(buffer);
+}
+
+String dateString() {
+  DateTime now = rtc.now();
+
+  char buffer[16];
+
+  snprintf(
+    buffer,
+    sizeof(buffer),
+    "%04d-%02d-%02d",
+    now.year(),
+    now.month(),
+    now.day()
+  );
+
+  return String(buffer);
+}
+
+void printLog(String message) {
+  Serial.print("[MEDIBOX] ");
+  Serial.println(message);
+}
+
+// ==========================================
+// SUPABASE HTTP
+// ==========================================
+
+bool supabaseRequest(
+  String method,
+  String endpoint,
+  String payload,
+  String &response
+) {
+  if (WiFi.status() != WL_CONNECTED) {
+    return false;
+  }
+
+  String url = String(SUPABASE_URL) +
+               "/rest/v1/" + endpoint;
+
+  http.begin(secureClient, url);
+
+  http.addHeader(
+    "apikey",
+    SUPABASE_ANON_KEY
+  );
+
+  http.addHeader(
+    "Authorization",
+    "Bearer " + String(SUPABASE_ANON_KEY)
+  );
+
+  http.addHeader(
+    "Content-Type",
+    "application/json"
+  );
+
+  http.addHeader(
+    "Prefer",
+    "return=minimal"
+  );
+
+  int code;
+
+  if (method == "GET") {
+    code = http.GET();
+  }
+  else if (method == "POST") {
+    code = http.POST(payload);
+  }
+  else {
+    code = http.sendRequest(
+      method.c_str(),
+      payload
+    );
+  }
+
+  response = http.getString();
+
+  http.end();
+
+  Serial.print("SUPABASE HTTP: ");
+  Serial.println(code);
+
+  return code >= 200 && code < 300;
+}
+
+// JSON alanı okuma
+String jsonString(
+  String json,
+  String key
+) {
+  String search = "\"" + key + "\"";
+
+  int pos = json.indexOf(search);
+
+  if (pos < 0) return "";
+
+  int colon = json.indexOf(":", pos);
+
+  if (colon < 0) return "";
+
+  int firstQuote = json.indexOf("\"", colon);
+
+  if (firstQuote < 0) return "";
+
+  int lastQuote = json.indexOf("\"", firstQuote + 1);
+
+  if (lastQuote < 0) return "";
+
+  return json.substring(firstQuote + 1, lastQuote);
+}
+
+long jsonNumber(
+  String json,
+  String key
+) {
+  String search = "\"" + key + "\"";
+
+  int pos = json.indexOf(search);
+
+  if (pos < 0) return -1;
+
+  int colon = json.indexOf(":", pos);
+
+  if (colon < 0) return -1;
+
+  return json.substring(colon + 1).toInt();
+}
+
+// ==========================================
+// WIFI
+// ==========================================
+
+void connectWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return;
+
+  if (millis() - lastWiFiAttempt < WIFI_RETRY_MS) {
+    return;
+  }
+
+  lastWiFiAttempt = millis();
+
+  printLog("WiFi baglantisi deneniyor...");
+
+  WiFi.mode(WIFI_STA);
+
+  WiFi.begin(
+    WIFI_SSID,
+    WIFI_PASSWORD
+  );
+}
+
+void checkWiFi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    return;
+  }
+
+  connectWiFi();
+}
+
+// ==========================================
+// RTC DS3231
+// ==========================================
+
+void setupRTC() {
+  Wire.begin(SDA_PIN, SCL_PIN);
+
+  if (!rtc.begin()) {
+    printLog("RTC BULUNAMADI!");
+    rtcReady = false;
+    return;
+  }
+
+  rtcReady = true;
+
+  if (rtc.lostPower()) {
+    printLog("RTC saati kaybolmus!");
+
+    // İlk kurulum için derleme zamanı.
+    // Gerçek saat daha sonra doğru ayarlanmalı.
+    rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  }
+
+  printLog("DS3231 hazir.");
+}
+
+// ==========================================
+// DFPLAYER
+// ==========================================
+
+void setupAudio() {
+  dfSerial.begin(
+    9600,
+    SERIAL_8N1,
+    DF_RX,
+    DF_TX
+  );
+
+  delay(500);
+
+  if (player.begin(dfSerial)) {
+    audioReady = true;
+
+    player.volume(22);
+
+    printLog("DFPlayer baglandi.");
+  }
+  else {
+    audioReady = false;
+
+    printLog("DFPlayer bulunamadi!");
+  }
+}
+
+void playAudio(int track) {
+  if (!audioReady) {
+    printLog("Ses sistemi hazir degil.");
+    return;
+  }
+
+  player.playMp3Folder(track);
+
+  printLog("Ses dosyasi caliniyor.");
+}
+
+// ==========================================
+// SERVO
+// ==========================================
+
+void setupServo() {
+  medServo.setPeriodHertz(50);
+
+  medServo.attach(
+    SERVO_PIN,
+    500,
+    2500
+  );
+
+  medServo.writeMicroseconds(SERVO_STOP);
+
+  printLog("Servo hazir.");
+}
+
+void startServoTest(int direction) {
+  if (!SERVO_TEST_ENABLED) {
+    printLog("Servo hareketi guvenlik nedeniyle kapali.");
+    return;
+  }
+
+  if (servoRunning) {
+    printLog("Servo zaten calisiyor.");
+    return;
+  }
+
+  int speed = direction == 1
+    ? SERVO_FORWARD
+    : SERVO_REVERSE;
+
+  medServo.writeMicroseconds(speed);
+
+  servoStartTime = millis();
+  servoRunning = true;
+
+  printLog("Servo test hareketi basladi.");
+}
+
+void updateServo() {
+  if (!servoRunning) return;
+
+  if (millis() - servoStartTime >= SERVO_RUN_MS) {
+
+    medServo.writeMicroseconds(SERVO_STOP);
+
+    servoRunning = false;
+
+    printLog("Servo durduruldu.");
+  }
+}
+
+// ==========================================
+// IR SENSOR
+// ==========================================
+
+void setupSensor() {
+  pinMode(IR_PIN, INPUT_PULLUP);
+
+  lastSensorState = digitalRead(IR_PIN) == LOW;
+
+  printLog("IR sensor hazir.");
+}
+
+void sendSensorLog(bool detected) {
+  if (!rtcReady) return;
+
+  String response;
+
+  String payload =
+    "{\"detected\":" +
+    String(detected ? "true" : "false") +
+    "}";
+
+  bool result = supabaseRequest(
+    "POST",
+    "sensor_logs",
+    payload,
+    response
+  );
+
+  if (result) {
+    printLog("Sensor kaydi gonderildi.");
+  }
+}
+
+void updateSensor() {
+  bool currentState = digitalRead(IR_PIN) == LOW;
+
+  if (currentState != lastSensorState) {
+
+    if (millis() - lastSensorChange <
+        SENSOR_DEBOUNCE_MS) {
+      return;
+    }
+
+    lastSensorChange = millis();
+
+    lastSensorState = currentState;
+
+    if (currentState) {
+
+      printLog("HAZNEDE NESNE ALGILANDI!");
+
+      // 0001.mp3
+      playAudio(1);
+
+      sendSensorLog(true);
+    }
+  }
+}
+
+// ==========================================
+// MEDICATION SCHEDULE
+// ==========================================
+
+bool parseTime(
+  String value,
+  int &hour,
+  int &minute
+) {
+  int colon = value.indexOf(":");
+
+  if (colon < 0) return false;
+
+  hour = value.substring(0, colon).toInt();
+
+  minute = value.substring(
+    colon + 1,
+    colon + 3
+  ).toInt();
+
+  return hour >= 0 &&
+         hour <= 23 &&
+         minute >= 0 &&
+         minute <= 59;
+}
+
+void fetchSchedule() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  String response;
+
+  bool success = supabaseRequest(
+    "GET",
+    "medication_schedule?select=morning_time,evening_time,enabled&enabled=eq.true&order=id.asc&limit=1",
+    "",
+    response
+  );
+
+  if (!success) {
+    printLog("Zamanlama okunamadi.");
+    return;
+  }
+
+  if (response.length() < 5 ||
+      response.indexOf("[]") >= 0) {
+    printLog("Aktif zamanlama bulunamadi.");
+    scheduleLoaded = false;
+    return;
+  }
+
+  String morning = jsonString(
+    response,
+    "morning_time"
+  );
+
+  String evening = jsonString(
+    response,
+    "evening_time"
+  );
+
+  if (
+    parseTime(
+      morning,
+      morningHour,
+      morningMinute
+    ) &&
+    parseTime(
+      evening,
+      eveningHour,
+      eveningMinute
+    )
+  ) {
+    scheduleLoaded = true;
+
+    printLog(
+      "Sabah: " + morning +
+      " | Aksam: " + evening
+    );
+  }
+}
+
+// ==========================================
+// ALARM
+// ==========================================
+
+void checkMedicationTime() {
+  if (!rtcReady || !scheduleLoaded) return;
+
+  DateTime now = rtc.now();
+
+  String today = dateString();
+
+  int currentMinute =
+    now.hour() * 60 + now.minute();
+
+  int morningTarget =
+    morningHour * 60 + morningMinute;
+
+  int eveningTarget =
+    eveningHour * 60 + eveningMinute;
+
+  if (
+    currentMinute == morningTarget &&
+    lastMorningDate != today
+  ) {
+    lastMorningDate = today;
+
+    printLog("SABAH HATIRLATMASI!");
+
+    // 0002.mp3
+    playAudio(2);
+  }
+
+  if (
+    currentMinute == eveningTarget &&
+    lastEveningDate != today
+  ) {
+    lastEveningDate = today;
+
+    printLog("AKSAM HATIRLATMASI!");
+
+    // 0002.mp3
+    playAudio(2);
+  }
+}
+
+// ==========================================
+// SUPABASE SERVO COMMANDS
+// ==========================================
+
+void updateCommand(
+  long id,
+  String status
+) {
+  String response;
+
+  String endpoint =
+    "servo_commands?id=eq." +
+    String(id);
+
+  String payload =
+    "{\"status\":\"" + status + "\"";
+
+  if (status == "completed") {
+    payload +=
+      ",\"processed_at\":\"" + isoTime() + "\"";
+  }
+
+  payload += "}";
+
+  supabaseRequest(
+    "PATCH",
+    endpoint,
+    payload,
+    response
+  );
+}
+
+void checkCommands() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  String response;
+
+  bool success = supabaseRequest(
+    "GET",
+    "servo_commands?select=id,command,status&status=eq.pending&order=created_at.asc&limit=1",
+    "",
+    response
+  );
+
+  if (!success) return;
+
+  if (
+    response.length() < 5 ||
+    response.indexOf("[]") >= 0
+  ) {
+    return;
+  }
+
+  long id = jsonNumber(response, "id");
+
+  String command = jsonString(
+    response,
+    "command"
+  );
+
+  if (id < 0) return;
+
+  if (
+    command != "morning" &&
+    command != "evening"
+  ) {
+    return;
+  }
+
+  printLog("Yeni komut: " + command);
+
+  updateCommand(id, "processing");
+
+  if (!SERVO_TEST_ENABLED) {
+
+    printLog(
+      "Komut alindi ancak servo testi kapali."
+    );
+
+    updateCommand(id, "failed");
+
+    return;
+  }
+
+  if (servoRunning) {
+    printLog("Servo mesgul, komut bekletiliyor.");
+    updateCommand(id, "failed");
+    return;
+  }
+
+  int direction =
+    command == "morning" ? 1 : -1;
+
+  startServoTest(direction);
+}
+
+// ==========================================
+// DEVICE STATUS
+// ==========================================
+
+void updateDeviceStatus() {
+  if (
+    WiFi.status() != WL_CONNECTED ||
+    !rtcReady
+  ) {
+    return;
+  }
+
+  String response;
+
+  String payload =
+    "{\"id\":1,"
+    "\"is_online\":true,"
+    "\"servo_position\":\"center\","
+    "\"last_seen\":\"" +
+    isoTime() +
+    "\"}";
+
+  supabaseRequest(
+    "PATCH",
+    "device_status?id=eq.1",
+    payload,
+    response
+  );
+}
+
+// ==========================================
+// SETUP
+// ==========================================
+
+void setup() {
+  Serial.begin(115200);
+
+  delay(1000);
+
+  printLog("MEDIBOX BASLATILIYOR...");
+
+  secureClient.setInsecure();
+
+  setupRTC();
+
+  setupServo();
+
+  setupSensor();
+
+  setupAudio();
+
+  WiFi.mode(WIFI_STA);
+
+  WiFi.begin(
+    WIFI_SSID,
+    WIFI_PASSWORD
+  );
+
+  printLog("Sistem baslatildi.");
+}
+
+// ==========================================
+// MAIN LOOP
+// ==========================================
+
+void loop() {
+
+  checkWiFi();
+
+  updateServo();
+
+  updateSensor();
+
+  checkMedicationTime();
+
+  unsigned long now = millis();
+
+  if (
+    WiFi.status() == WL_CONNECTED &&
+    now - lastCloudPoll >= CLOUD_POLL_MS
+  ) {
+    lastCloudPoll = now;
+
+    checkCommands();
+  }
+
+  if (
+    WiFi.status() == WL_CONNECTED &&
+    now - lastStatusUpdate >= STATUS_UPDATE_MS
+  ) {
+    lastStatusUpdate = now;
+
+    updateDeviceStatus();
+
+    fetchSchedule();
+  }
+
+  delay(10);
+}
