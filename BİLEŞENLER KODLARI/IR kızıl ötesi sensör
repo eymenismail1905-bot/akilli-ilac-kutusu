@@ -1,0 +1,138 @@
+
+#include <DFRobotDFPlayerMini.h>
+
+// ==========================================
+// MEDIBOX - IR SENSOR
+// ==========================================
+
+#define IR_PIN 4
+
+// DFPlayer bağlantısı
+#define DF_RX 16
+#define DF_TX 17
+
+HardwareSerial dfSerial(2);
+DFRobotDFPlayerMini player;
+
+bool audioReady = false;
+
+bool lastSensorState = false;
+
+unsigned long lastSensorChange = 0;
+
+const unsigned long SENSOR_DEBOUNCE_MS = 150;
+
+// ==========================================
+// DFPLAYER KURULUMU
+// ==========================================
+
+void setupAudio() {
+
+  dfSerial.begin(
+    9600,
+    SERIAL_8N1,
+    DF_RX,
+    DF_TX
+  );
+
+  delay(500);
+
+  if (player.begin(dfSerial)) {
+
+    audioReady = true;
+
+    player.volume(22);
+
+    Serial.println("DFPlayer baglandi.");
+
+  } else {
+
+    audioReady = false;
+
+    Serial.println("DFPlayer bulunamadi!");
+  }
+}
+
+// ==========================================
+// IR SENSOR KURULUMU
+// ==========================================
+
+void setupSensor() {
+
+  pinMode(IR_PIN, INPUT_PULLUP);
+
+  lastSensorState = digitalRead(IR_PIN) == LOW;
+
+  Serial.println("IR sensor hazir.");
+}
+
+// ==========================================
+// SES CALMA
+// ==========================================
+
+void playAudio(int track) {
+
+  if (!audioReady) return;
+
+  player.playMp3Folder(track);
+
+  Serial.println("Hazne algilama sesi caliniyor.");
+}
+
+// ==========================================
+// IR SENSOR KONTROLU
+// ==========================================
+
+void updateSensor() {
+
+  bool currentState =
+    digitalRead(IR_PIN) == LOW;
+
+  if (currentState != lastSensorState) {
+
+    if (
+      millis() - lastSensorChange <
+      SENSOR_DEBOUNCE_MS
+    ) {
+      return;
+    }
+
+    lastSensorChange = millis();
+
+    lastSensorState = currentState;
+
+    if (currentState) {
+
+      Serial.println(
+        "HAZNEDE NESNE ALGILANDI!"
+      );
+
+      // 0001.mp3
+      playAudio(1);
+    }
+  }
+}
+
+// ==========================================
+// SETUP
+// ==========================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  setupAudio();
+
+  setupSensor();
+}
+
+// ==========================================
+// LOOP
+// ==========================================
+
+void loop() {
+
+  updateSensor();
+
+  delay(10);
+}
