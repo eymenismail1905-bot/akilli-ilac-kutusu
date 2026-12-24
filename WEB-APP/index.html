@@ -1,2 +1,261 @@
-<!-- TÜBİTAK 2204-A -->
-<!-- AKILLI İLAÇ KUTUSU WEB UYGULAMASI -->
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b1220">
+    <title>MEDIBOX | Akıllı İlaç Kutusu</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- GİRİŞ EKRANI -->
+    <section id="authScreen" class="panel" style="
+        max-width:420px;
+        margin:80px auto;
+        padding:35px;
+        background:#111c30;
+        color:white;
+        border-radius:16px;
+    ">
+
+        <div class="brand">
+            <div class="brand-icon">M</div>
+            <div>
+                <h2>MEDIBOX</h2>
+                <span>SMART MEDICATION SYSTEM</span>
+            </div>
+        </div>
+
+        <h2 id="authTitle">Hoş Geldiniz</h2>
+        <p>MEDIBOX kontrol sistemine giriş yapın.</p>
+
+        <form id="authForm">
+
+            <label>E-posta adresi</label>
+            <input
+                type="email"
+                id="authEmail"
+                placeholder="ornek@email.com"
+                required
+            >
+
+            <label>Şifre</label>
+            <input
+                type="password"
+                id="authPassword"
+                placeholder="Şifrenizi girin"
+                minlength="8"
+                required
+            >
+
+            <button type="submit" id="authSubmit" class="save-btn">
+                Giriş Yap
+            </button>
+
+        </form>
+
+        <button id="toggleAuth" type="button" class="save-btn">
+            Yeni hesap oluştur
+        </button>
+
+        <p id="authMessage"></p>
+
+    </section>
+
+
+    <!-- ANA UYGULAMA -->
+    <div class="app" id="dashboard" hidden>
+
+        <aside class="sidebar">
+
+            <div class="brand">
+                <div class="brand-icon">M</div>
+                <div>
+                    <h2>MEDIBOX</h2>
+                    <span>SMART MEDICATION SYSTEM</span>
+                </div>
+            </div>
+
+            <nav>
+                <a class="active" href="#">▦ Genel Bakış</a>
+                <a href="#control">⚙ Cihaz Kontrolü</a>
+                <a href="#schedule">◷ İlaç Saatleri</a>
+                <a href="#sensors">⌁ Sensör Durumu</a>
+            </nav>
+
+            <div class="sidebar-bottom">
+                <span>TÜBİTAK 2204-A</span>
+                <p>Akıllı İlaç Kutusu</p>
+            </div>
+
+        </aside>
+
+
+        <main class="main">
+
+            <header>
+                <div>
+                    <span class="eyebrow">CİHAZ YÖNETİM MERKEZİ</span>
+                    <h1>Kontrol Paneli</h1>
+                    <p>Akıllı ilaç kutusu sistemine hoş geldin.</p>
+                    <small id="loggedUser"></small>
+                </div>
+
+                <div>
+                    <div class="connection" id="connection">
+                        <span class="dot"></span>
+                        Bağlantı bekleniyor
+                    </div>
+
+                    <button id="logoutBtn" type="button">
+                        Çıkış Yap
+                    </button>
+                </div>
+            </header>
+
+
+            <!-- İSTATİSTİKLER -->
+            <section class="stats">
+
+                <div class="stat-card">
+                    <span>Cihaz durumu</span>
+                    <h2 id="deviceStatus">Bekleniyor</h2>
+                    <small>ESP32 bağlantısı</small>
+                </div>
+
+                <div class="stat-card">
+                    <span>Servo motor</span>
+                    <h2 id="servoStatus">Beklemede</h2>
+                    <small>MG90S</small>
+                </div>
+
+                <div class="stat-card">
+                    <span>Son işlem</span>
+                    <h2 id="lastAction">Henüz yok</h2>
+                    <small>Komut geçmişi</small>
+                </div>
+
+            </section>
+
+
+            <!-- SERVO KONTROLÜ -->
+            <section class="panel" id="control">
+
+                <div class="section-heading">
+                    <div>
+                        <span class="eyebrow">UZAKTAN KONTROL</span>
+                        <h2>İlaç Bölmesi Yönetimi</h2>
+                    </div>
+
+                    <span class="tag">MG90S SERVO</span>
+                </div>
+
+                <div class="control-grid">
+
+                    <button
+                        class="control-btn morning"
+                        id="morningBtn"
+                        disabled
+                    >
+                        <span class="symbol">☀</span>
+                        <strong>Sabah</strong>
+                        <small>Tek seferlik komut</small>
+                    </button>
+
+                    <button
+                        class="control-btn evening"
+                        id="eveningBtn"
+                        disabled
+                    >
+                        <span class="symbol">☾</span>
+                        <strong>Akşam</strong>
+                        <small>Tek seferlik komut</small>
+                    </button>
+
+                </div>
+
+                <p class="notice" id="message">
+                    Sistem bağlantısı bekleniyor.
+                </p>
+
+            </section>
+
+
+            <!-- İLAÇ SAATLERİ -->
+            <section class="panel" id="schedule">
+
+                <div class="section-heading">
+                    <div>
+                        <span class="eyebrow">ZAMANLAMA</span>
+                        <h2>İlaç Saatleri</h2>
+                    </div>
+                </div>
+
+                <div class="schedule-grid">
+
+                    <label>
+                        Sabah saati
+                        <input
+                            type="time"
+                            id="morningTime"
+                            value="08:00"
+                        >
+                    </label>
+
+                    <label>
+                        Akşam saati
+                        <input
+                            type="time"
+                            id="eveningTime"
+                            value="20:00"
+                        >
+                    </label>
+
+                </div>
+
+                <button class="save-btn" id="saveSchedule">
+                    Saatleri kaydet
+                </button>
+
+            </section>
+
+
+            <!-- SENSÖR -->
+            <section class="panel" id="sensors">
+
+                <div class="section-heading">
+                    <div>
+                        <span class="eyebrow">DONANIM TAKİBİ</span>
+                        <h2>Sensör Durumu</h2>
+                    </div>
+                </div>
+
+                <div class="sensor-status">
+                    <span>IR Sensörü</span>
+                    <strong id="sensorStatus">
+                        Bağlantı bekleniyor
+                    </strong>
+                </div>
+
+            </section>
+
+
+            <footer>
+                MEDIBOX © 2026 · TÜBİTAK 2204-A Projesi
+            </footer>
+
+        </main>
+
+    </div>
+
+
+    <!-- SUPABASE KÜTÜPHANESİ -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <!-- UYGULAMA KODLARI -->
+    <script src="app.js"></script>
+
+</body>
+</html>
